@@ -1,5 +1,5 @@
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 app = FastAPI(
     title="Cloud DevSecOps Microservice",
@@ -7,8 +7,8 @@ app = FastAPI(
 )
 
 class SystemPayload(BaseModel):
-    service_name: str
-    environment: str
+  service_name: str = Field(..., min_length=2, max_length=50)
+  environment: str = Field(..., pattern="^(development|staging|production)$")
 
 @app.get("/health", status_code=200)
 def health_check():
