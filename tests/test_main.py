@@ -17,4 +17,4 @@ def test_valid_telemetry():
 def test_invalid_telemetry():
     payload = {"service_name": "", "environment": "production"}
     response = client.post("/api/v1/telemetry", json=payload)
-    assert response.status_code == 400
+    assert response.status_code == 422
