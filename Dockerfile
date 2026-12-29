@@ -12,6 +12,9 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 # Copy application source code
 COPY app/ app/
+# Copy database migrations so the image can create its own tables
+COPY alembic.ini .
+COPY migrations/ migrations/
 
 # Security hardening: Create and switch to a non-privileged user
 RUN useradd -m appuser && chown -R appuser:appuser /app

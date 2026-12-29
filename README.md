@@ -16,7 +16,7 @@
   <h2 align="center">DevSecOps Telemetry API & CI Pipeline</h2>
 
   <p align="center">
-    A small FastAPI service that validates service telemetry, with tests and security scans running in CI. Events are validated but not stored yet.
+    A small FastAPI service that validates service telemetry, stores it in PostgreSQL, and reports error rates and latency, with tests and security scans running in CI.
     <br />
     <a href="#about-the-project"><strong>Explore the docs »</strong></a>
     <br />
@@ -72,6 +72,8 @@ Here's why:
 * [![Python](https://img.shields.io/badge/Python_3.11-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
 * [![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 * [![Pydantic](https://img.shields.io/badge/Pydantic-E92063?style=flat&logo=pydantic&logoColor=white)](https://docs.pydantic.dev/)
+* [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+* [![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-D71F00?style=flat&logo=sqlalchemy&logoColor=white)](https://www.sqlalchemy.org/)
 * [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat&logo=docker&logoColor=white)](https://www.docker.com/)
 * [![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?style=flat&logo=github-actions&logoColor=white)](https://github.com/features/actions)
 * [![Bandit](https://img.shields.io/badge/Bandit_SAST-000000?style=flat)](https://bandit.readthedocs.io/)
@@ -96,17 +98,34 @@ Here's why:
    cd devsecops-api-pipeline
    ```
 
-2. Build and run the container:
+2. Start PostgreSQL. Replace `change-me` with your own password here and in step 3:
    ```bash
-   docker build -t devsecops-telemetry-api .
-   docker run -d -p 8000:8000 --name telemetry-service devsecops-telemetry-api
+   docker network create telemetry
+   docker run -d --name telemetry-db --network telemetry \
+     -e POSTGRES_USER=telemetry -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=telemetry \
+     postgres:17-alpine
    ```
+
+3. Build the image, create the tables, and start the API:
+   ```bash
+   export DATABASE_URL=postgresql+psycopg://telemetry:change-me@telemetry-db:5432/telemetry
+   docker build -t devsecops-telemetry-api .
+   docker run --rm --network telemetry -e DATABASE_URL devsecops-telemetry-api alembic upgrade head
+   docker run -d --name telemetry-service --network telemetry -e DATABASE_URL \
+     -p 8000:8000 devsecops-telemetry-api
+   ```
+
+The commands use Bash syntax, so on Windows run them in Git Bash. The database has no volume, so its data is lost when the container is removed.
 
 ### Running the Tests
 
-With Python 3.11 and a virtual environment activated:
+The tests need PostgreSQL. They delete rows, so they only run against a database whose name ends in `_test`. With Python 3.11 and a virtual environment activated:
 
 ```bash
+docker run -d --name telemetry-test-db -p 127.0.0.1:55432:5432 \
+  -e POSTGRES_USER=telemetry -e POSTGRES_PASSWORD=localtest -e POSTGRES_DB=telemetry_test \
+  postgres:17-alpine
+export TEST_DATABASE_URL=postgresql+psycopg://telemetry:localtest@127.0.0.1:55432/telemetry_test
 pip install -r requirements.txt
 pytest tests/
 ```
@@ -129,26 +148,53 @@ Response:
 }
 ```
 
-### 2. Submit Telemetry Data
-
-The event is validated and echoed back. It is not saved yet.
-
+### 2. Save an Event
 ```bash
 curl -X POST http://localhost:8000/api/v1/telemetry \
   -H "Content-Type: application/json" \
-  -d '{"service_name": "auth-engine", "environment": "production"}'
+  -d '{"service_name": "auth-engine", "environment": "production", "status_code": 500, "latency_ms": 120}'
+```
+
+Response (`201`):
+```json
+{
+  "id": 1,
+  "service_name": "auth-engine",
+  "environment": "production",
+  "status_code": 500,
+  "latency_ms": 120,
+  "created_at": "2026-01-01T12:00:00Z"
+}
+```
+
+All four fields are required. Invalid input returns `422`. A `service_name` made only of spaces returns `400`.
+
+### 3. List Events
+```bash
+curl "http://localhost:8000/api/v1/telemetry?service_name=auth-engine&limit=10"
+```
+
+Returns the newest events first. Optional filters: `service_name`, `environment`, `status_code`, `since` (inclusive) and `until` (exclusive). Times need a time zone, such as `2026-01-01T12:00:00Z`. Use `limit` (1 to 100, default 50) and `offset` for paging.
+
+### 4. Error Rate and Latency Summary
+```bash
+curl "http://localhost:8000/api/v1/telemetry/summary?environment=production"
 ```
 
 Response:
 ```json
 {
-  "message": "Telemetry recorded",
-  "service": "auth-engine",
-  "env": "production"
+  "total_events": 1,
+  "error_count": 1,
+  "error_rate": 1.0,
+  "avg_latency_ms": 120.0,
+  "p95_latency_ms": 120.0
 }
 ```
 
-Invalid input, such as an empty `service_name`, returns `422`. A `service_name` made only of spaces returns `400`.
+An error is a `status_code` of 500 or higher. The summary accepts the same filters as the list, without paging. With no matching events, the rate and latency values are `null`.
+
+The API has no authentication yet, so do not expose it publicly.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -160,7 +206,8 @@ Invalid input, such as an empty `service_name`, returns `422`. A `service_name` 
 - [x] Implement hardened non-root `Dockerfile` with layer caching
 - [x] Add GitHub Actions pipeline for automated Pytest and Bandit SAST
 - [x] Integrate Trivy container vulnerability scanner into CI (report only)
-- [ ] Store events in PostgreSQL
+- [x] Store events in PostgreSQL, with filters and a summary
+- [ ] Add API key authentication
 - [ ] Fail CI on fixable HIGH and CRITICAL Trivy findings
 - [ ] Add Dependabot automated vulnerability PRs
 - [ ] Configure Terraform templates for AWS ECS deployment
