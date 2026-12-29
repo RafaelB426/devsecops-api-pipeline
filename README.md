@@ -16,7 +16,7 @@
   <h2 align="center">DevSecOps Telemetry API & CI Pipeline</h2>
 
   <p align="center">
-    A production-hardened microservice designed to ingest and validate service telemetry with automated security gates built directly into the CI/CD lifecycle.
+    A small FastAPI service that validates service telemetry, with tests and security scans running in CI. Events are validated but not stored yet.
     <br />
     <a href="#about-the-project"><strong>Explore the docs »</strong></a>
     <br />
@@ -61,9 +61,9 @@
 There are many API starter templates available on GitHub; however, most focus strictly on application code while treating security, container hardening, and CI/CD validation as afterthoughts. This repository was built to demonstrate an end-to-end DevSecOps engineering lifecycle.
 
 Here's why:
-* **Shift-Left Security:** Catching static code vulnerabilities and base image CVEs during continuous integration prevents insecure code from reaching production.
-* **Least-Privilege Isolation:** Containers should never run as root. Building unprivileged user accounts directly into Docker eliminates trivial host breakout attack vectors.
-* **Deterministic Builds:** Pinned dependencies and layer caching ensure identical test and deployment environments across local machines and cloud runners.
+* **Shift-Left Security:** CI runs Bandit on the application code and Trivy on the container image. Bandit findings fail the build; Trivy currently only reports its findings.
+* **Least-Privilege Isolation:** The container runs as an unprivileged user instead of root, which limits what an attacker could do after compromising the app.
+* **Pinned Direct Dependencies:** Direct Python dependencies use exact versions. Indirect dependencies and the base image are not locked yet, so builds are not fully reproducible.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -94,9 +94,24 @@ Here's why:
    ```bash
    git clone https://github.com/RafaelB426/devsecops-api-pipeline.git
    cd devsecops-api-pipeline
+   ```
+
+2. Build and run the container:
+   ```bash
    docker build -t devsecops-telemetry-api .
    docker run -d -p 8000:8000 --name telemetry-service devsecops-telemetry-api
-   <p align="right">(<a href="#readme-top">back to top</a>)</p>
+   ```
+
+### Running the Tests
+
+With Python 3.11 and a virtual environment activated:
+
+```bash
+pip install -r requirements.txt
+pytest tests/
+```
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- USAGE EXAMPLES -->
 ## Usage
@@ -109,13 +124,17 @@ curl -X GET http://localhost:8000/health
 Response:
 ```json
 {
-  "status": "healthy"
+  "status": "healthy",
+  "uptime": "operational"
 }
 ```
 
-### 2. Ingest Telemetry Data
+### 2. Submit Telemetry Data
+
+The event is validated and echoed back. It is not saved yet.
+
 ```bash
-curl -X POST http://localhost:8000/telemetry \
+curl -X POST http://localhost:8000/api/v1/telemetry \
   -H "Content-Type: application/json" \
   -d '{"service_name": "auth-engine", "environment": "production"}'
 ```
@@ -123,13 +142,13 @@ curl -X POST http://localhost:8000/telemetry \
 Response:
 ```json
 {
-  "message": "Telemetry received successfully",
-  "data": {
-    "service_name": "auth-engine",
-    "environment": "production"
-  }
+  "message": "Telemetry recorded",
+  "service": "auth-engine",
+  "env": "production"
 }
 ```
+
+Invalid input, such as an empty `service_name`, returns `422`. A `service_name` made only of spaces returns `400`.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -140,7 +159,9 @@ Response:
 - [x] Add automated unit test suite with Pytest
 - [x] Implement hardened non-root `Dockerfile` with layer caching
 - [x] Add GitHub Actions pipeline for automated Pytest and Bandit SAST
-- [x] Integrate Trivy container vulnerability scanner into CI
+- [x] Integrate Trivy container vulnerability scanner into CI (report only)
+- [ ] Store events in PostgreSQL
+- [ ] Fail CI on fixable HIGH and CRITICAL Trivy findings
 - [ ] Add Dependabot automated vulnerability PRs
 - [ ] Configure Terraform templates for AWS ECS deployment
 
@@ -162,7 +183,7 @@ Contributions are what make the open source community such an amazing place to l
 <!-- LICENSE -->
 ## License
 
-Distributed under the MIT License.
+No license has been added yet.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
