@@ -1,11 +1,12 @@
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.orm import Session
 
 from app.database import get_session
 from app.models import TelemetryEvent
-from app.schemas import TelemetryCreate, TelemetryRead
+from app.schemas import EventFilters, TelemetryCreate, TelemetryRead
 
 app = FastAPI(
     title="Cloud DevSecOps Microservice",
@@ -13,6 +14,23 @@ app = FastAPI(
 )
 
 SessionDep = Annotated[Session, Depends(get_session)]
+FiltersDep = Annotated[EventFilters, Depends()]
+
+
+def build_conditions(filters: EventFilters) -> list[ColumnElement[bool]]:
+    """Turn the filters that were provided into SQL WHERE conditions."""
+    conditions = []
+    if filters.service_name is not None:
+        conditions.append(TelemetryEvent.service_name == filters.service_name)
+    if filters.environment is not None:
+        conditions.append(TelemetryEvent.environment == filters.environment)
+    if filters.status_code is not None:
+        conditions.append(TelemetryEvent.status_code == filters.status_code)
+    if filters.since is not None:
+        conditions.append(TelemetryEvent.created_at >= filters.since)
+    if filters.until is not None:
+        conditions.append(TelemetryEvent.created_at < filters.until)
+    return conditions
 
 
 @app.get("/health", status_code=200)
@@ -28,3 +46,20 @@ def create_event(payload: TelemetryCreate, session: SessionDep):
     session.add(event)
     session.commit()
     return event
+
+
+@app.get("/api/v1/telemetry", response_model=list[TelemetryRead])
+def list_events(
+    filters: FiltersDep,
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
+):
+    query = (
+        select(TelemetryEvent)
+        .where(*build_conditions(filters))
+        .order_by(TelemetryEvent.created_at.desc(), TelemetryEvent.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return session.scalars(query).all()
