@@ -1,12 +1,12 @@
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_session
 from app.models import TelemetryEvent
-from app.schemas import EventFilters, TelemetryCreate, TelemetryRead
+from app.schemas import EventFilters, TelemetryCreate, TelemetryRead, TelemetrySummary
 
 app = FastAPI(
     title="Cloud DevSecOps Microservice",
@@ -63,3 +63,22 @@ def list_events(
         .offset(offset)
     )
     return session.scalars(query).all()
+
+
+@app.get("/api/v1/telemetry/summary", response_model=TelemetrySummary)
+def summarize_events(filters: FiltersDep, session: SessionDep):
+    latency = TelemetryEvent.latency_ms
+    query = select(
+        func.count(),
+        func.count().filter(TelemetryEvent.status_code >= 500),
+        func.avg(latency),
+        func.percentile_cont(0.95).within_group(latency),
+    ).select_from(TelemetryEvent).where(*build_conditions(filters))
+    total, errors, average, p95 = session.execute(query).one()
+    return TelemetrySummary(
+        total_events=total,
+        error_count=errors,
+        error_rate=errors / total if total else None,
+        avg_latency_ms=average,
+        p95_latency_ms=p95,
+    )

@@ -33,3 +33,12 @@ class EventFilters(BaseModel):
     status_code: StatusCode | None = None
     since: AwareDatetime | None = None  # inclusive
     until: AwareDatetime | None = None  # exclusive
+
+
+class TelemetrySummary(BaseModel):
+    total_events: int
+    error_count: int
+    # None when no events match, because there is nothing to average.
+    error_rate: float | None
+    avg_latency_ms: float | None
+    p95_latency_ms: float | None

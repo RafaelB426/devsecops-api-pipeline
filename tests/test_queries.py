@@ -68,3 +68,32 @@ def test_list_filters(client, events, params, expected):
 )
 def test_invalid_filters_are_rejected(client, params):
     assert client.get(URL, params=params).status_code == 422
+
+
+def test_summary(client, events):
+    response = client.get(f"{URL}/summary")
+    assert response.status_code == 200
+    assert response.json() == {
+        "total_events": 4,
+        "error_count": 2,  # 500 and 503, but not 404
+        "error_rate": 0.5,
+        "avg_latency_ms": 400.0,
+        "p95_latency_ms": pytest.approx(895.0),
+    }
+
+
+def test_summary_uses_filters(client, events):
+    summary = client.get(f"{URL}/summary", params={"service_name": "auth"}).json()
+    assert summary["total_events"] == 3
+    assert summary["error_rate"] == pytest.approx(1 / 3)
+    assert summary["avg_latency_ms"] == 200.0
+
+
+def test_summary_with_no_events(client):
+    assert client.get(f"{URL}/summary").json() == {
+        "total_events": 0,
+        "error_count": 0,
+        "error_rate": None,
+        "avg_latency_ms": None,
+        "p95_latency_ms": None,
+    }
