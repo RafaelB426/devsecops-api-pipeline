@@ -40,6 +40,7 @@ def latencies(response):
     [
         ({}, [1000, 200, 300, 100]),  # newest first
         ({"service_name": "auth"}, [200, 300, 100]),
+        ({"service_name": " auth "}, [200, 300, 100]),
         ({"environment": "staging"}, [200]),
         ({"status_code": 500}, [300]),
         ({"service_name": "auth", "environment": "production"}, [300, 100]),
@@ -59,6 +60,7 @@ def test_list_filters(client, events, params, expected):
     "params",
     [
         {"environment": "banana"},
+        {"servce_name": "auth"},  # a typo must not return everything
         {"limit": 0},
         {"limit": 101},
         {"offset": -1},
@@ -97,3 +99,8 @@ def test_summary_with_no_events(client):
         "avg_latency_ms": None,
         "p95_latency_ms": None,
     }
+
+
+@pytest.mark.parametrize("params", [{"servce_name": "auth"}, {"limit": 5}])
+def test_summary_rejects_unknown_filters(client, params):
+    assert client.get(f"{URL}/summary", params=params).status_code == 422
