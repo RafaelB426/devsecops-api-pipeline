@@ -33,13 +33,18 @@ def test_valid_event_is_saved(client, session):
     "change",
     [
         {"service_name": ""},
+        {"service_name": "   "},
+        {"service_name": " a "},
         {"service_name": "a" * 51},
         {"service_name": "bad\x00name"},
         {"environment": "banana"},
         {"status_code": 99},
         {"status_code": 600},
+        {"status_code": "200"},
+        {"latency_ms": True},
         {"latency_ms": -1},
         {"latency_ms": 3_600_001},
+        {"region": "ca-central-1"},
     ],
 )
 def test_invalid_event_is_rejected_and_not_saved(client, session, change):
@@ -54,5 +59,7 @@ def test_new_fields_are_required(client, field):
     assert client.post(URL, json=body).status_code == 422
 
 
-def test_blank_service_name_is_rejected(client):
-    assert client.post(URL, json=VALID | {"service_name": "   "}).status_code == 400
+def test_spaces_around_service_name_are_removed(client):
+    response = client.post(URL, json=VALID | {"service_name": "  auth  "})
+    assert response.status_code == 201
+    assert response.json()["service_name"] == "auth"

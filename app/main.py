@@ -2,14 +2,20 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, Query
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from app.auth import get_expected_key, require_api_key
 from app.database import get_session
 from app.models import TelemetryEvent
-from app.schemas import EventFilters, TelemetryCreate, TelemetryRead, TelemetrySummary
+from app.schemas import (
+    EventFilters,
+    ListParams,
+    TelemetryCreate,
+    TelemetryRead,
+    TelemetrySummary,
+)
 
 
 @asynccontextmanager
@@ -28,7 +34,6 @@ app = FastAPI(
 router = APIRouter(prefix="/api/v1/telemetry", dependencies=[Depends(require_api_key)])
 
 SessionDep = Annotated[Session, Depends(get_session)]
-FiltersDep = Annotated[EventFilters, Depends()]
 
 
 def build_conditions(filters: EventFilters) -> list[ColumnElement[bool]]:
@@ -54,8 +59,6 @@ def health_check():
 
 @router.post("", status_code=201, response_model=TelemetryRead)
 def create_event(payload: TelemetryCreate, session: SessionDep):
-    if not payload.service_name.strip():
-        raise HTTPException(status_code=400, detail="service_name cannot be blank")
     event = TelemetryEvent(**payload.model_dump())
     session.add(event)
     session.commit()
@@ -63,24 +66,19 @@ def create_event(payload: TelemetryCreate, session: SessionDep):
 
 
 @router.get("", response_model=list[TelemetryRead])
-def list_events(
-    filters: FiltersDep,
-    session: SessionDep,
-    limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
-):
+def list_events(params: Annotated[ListParams, Query()], session: SessionDep):
     query = (
         select(TelemetryEvent)
-        .where(*build_conditions(filters))
+        .where(*build_conditions(params))
         .order_by(TelemetryEvent.created_at.desc(), TelemetryEvent.id.desc())
-        .limit(limit)
-        .offset(offset)
+        .limit(params.limit)
+        .offset(params.offset)
     )
     return session.scalars(query).all()
 
 
 @router.get("/summary", response_model=TelemetrySummary)
-def summarize_events(filters: FiltersDep, session: SessionDep):
+def summarize_events(filters: Annotated[EventFilters, Query()], session: SessionDep):
     latency = TelemetryEvent.latency_ms
     query = select(
         func.count(),
