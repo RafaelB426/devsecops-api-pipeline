@@ -16,7 +16,7 @@
   <h2 align="center">DevSecOps Telemetry API & CI Pipeline</h2>
 
   <p align="center">
-    A small FastAPI service that validates service telemetry, stores it in PostgreSQL, and reports error rates and latency, with tests and security scans running in CI.
+    A small FastAPI service that validates service telemetry, stores it in PostgreSQL, and reports error rates and latency. An API key protects the data, with tests and security scans running in CI.
     <br />
     <a href="#about-the-project"><strong>Explore the docs »</strong></a>
     <br />
@@ -106,12 +106,13 @@ Here's why:
      postgres:17-alpine
    ```
 
-3. Build the image, create the tables, and start the API:
+3. Build the image, create the tables, and start the API. This generates a random API key, which later commands read from your terminal session:
    ```bash
+   export API_KEY=$(openssl rand -hex 32)
    export DATABASE_URL=postgresql+psycopg://telemetry:change-me@telemetry-db:5432/telemetry
    docker build -t devsecops-telemetry-api .
    docker run --rm --network telemetry -e DATABASE_URL devsecops-telemetry-api alembic upgrade head
-   docker run -d --name telemetry-service --network telemetry -e DATABASE_URL \
+   docker run -d --name telemetry-service --network telemetry -e DATABASE_URL -e API_KEY \
      -p 8000:8000 devsecops-telemetry-api
    ```
 
@@ -135,6 +136,10 @@ pytest tests/
 <!-- USAGE EXAMPLES -->
 ## Usage
 
+Every endpoint except the health check needs the API key in an `X-API-Key` header. A missing or wrong key returns `401`. The app will not start unless `API_KEY` has at least 32 characters.
+
+There is one shared key for all clients, and the app does not provide HTTPS itself. Put it behind HTTPS before using it over a network, or the key can be intercepted.
+
 ### 1. Health Check Route
 ```bash
 curl -X GET http://localhost:8000/health
@@ -151,6 +156,7 @@ Response:
 ### 2. Save an Event
 ```bash
 curl -X POST http://localhost:8000/api/v1/telemetry \
+  -H "X-API-Key: $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"service_name": "auth-engine", "environment": "production", "status_code": 500, "latency_ms": 120}'
 ```
@@ -167,18 +173,20 @@ Response (`201`):
 }
 ```
 
-All four fields are required. Invalid input returns `422`. A `service_name` made only of spaces returns `400`.
+All four fields are required, and unknown fields are rejected. Spaces around `service_name` are removed. Invalid input returns `422`.
 
 ### 3. List Events
 ```bash
-curl "http://localhost:8000/api/v1/telemetry?service_name=auth-engine&limit=10"
+curl -H "X-API-Key: $API_KEY" \
+  "http://localhost:8000/api/v1/telemetry?service_name=auth-engine&limit=10"
 ```
 
 Returns the newest events first. Optional filters: `service_name`, `environment`, `status_code`, `since` (inclusive) and `until` (exclusive). Times need a time zone, such as `2026-01-01T12:00:00Z`. Use `limit` (1 to 100, default 50) and `offset` for paging.
 
 ### 4. Error Rate and Latency Summary
 ```bash
-curl "http://localhost:8000/api/v1/telemetry/summary?environment=production"
+curl -H "X-API-Key: $API_KEY" \
+  "http://localhost:8000/api/v1/telemetry/summary?environment=production"
 ```
 
 Response:
@@ -194,8 +202,6 @@ Response:
 
 An error is a `status_code` of 500 or higher. The summary accepts the same filters as the list, without paging. With no matching events, the rate and latency values are `null`.
 
-The API has no authentication yet, so do not expose it publicly.
-
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- ROADMAP -->
@@ -207,7 +213,7 @@ The API has no authentication yet, so do not expose it publicly.
 - [x] Add GitHub Actions pipeline for automated Pytest and Bandit SAST
 - [x] Integrate Trivy container vulnerability scanner into CI (report only)
 - [x] Store events in PostgreSQL, with filters and a summary
-- [ ] Add API key authentication
+- [x] Add API key authentication and stricter validation
 - [ ] Fail CI on fixable HIGH and CRITICAL Trivy findings
 - [ ] Add Dependabot automated vulnerability PRs
 - [ ] Configure Terraform templates for AWS ECS deployment
