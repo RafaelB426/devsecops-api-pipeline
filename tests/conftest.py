@@ -11,6 +11,8 @@ from app.database import get_engine
 from app.main import app
 from app.models import TelemetryEvent
 
+TEST_API_KEY = "test-only-key-" + "x" * 32
+
 
 @pytest.fixture(scope="session")
 def alembic_config():
@@ -36,5 +38,12 @@ def session(alembic_config):
 
 
 @pytest.fixture
-def client(session):
+def anonymous_client(session, monkeypatch):
+    monkeypatch.setenv("API_KEY", TEST_API_KEY)
     return TestClient(app)
+
+
+@pytest.fixture
+def client(anonymous_client):
+    anonymous_client.headers["X-API-Key"] = TEST_API_KEY
+    return anonymous_client
